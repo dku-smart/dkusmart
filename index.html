@@ -432,7 +432,7 @@ body.intro .hero .eyebrow,body.intro .hero h1,body.intro .hero p{transform-origi
 .upmsg.err{color:#B4232A}
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:12px;margin-top:12px}
 .thumb{border:1px solid var(--line);background:#fff}
-.thumb img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:var(--mist)}
+.thumb img{width:100%;aspect-ratio:4/3;object-fit:contain;display:block;background:var(--mist)}
 .thumb .tcap{width:100%;border:0;border-top:1px solid var(--line);padding:8px 9px;
   font:inherit;font-size:11.5px;background:#fff;outline:none}
 .thumb .tcap:focus{background:#F4F7FA}
@@ -1209,6 +1209,9 @@ const photoList = g => String(g.photos ?? "").split("\n").map(s => s.trim()).fil
   .map(l => { const i = l.indexOf("||");
     return i < 0 ? {src:l, cap:""} : {src:l.slice(0,i).trim(), cap:l.slice(i+2).trim()}; });
 
+/* 같은 연도 안에서는 정렬용 날짜가 최근인 앨범이 위로 (날짜가 같으면 등록 순서 유지) */
+const byDate = list => [...list].sort((a,b) => (b.date || "").localeCompare(a.date || ""));
+
 function renderGallery(){
   const album = DATA.gallery.find(g => g.id === GALBUM);
   if (album) return renderAlbum(album);
@@ -1223,7 +1226,7 @@ function renderGallery(){
       <section class="gsec">
         <h2 class="gyear">${esc(y)}</h2>
         <div class="glist">
-          ${DATA.gallery.filter(g => yearOf(g) === y).map(g => {
+          ${byDate(DATA.gallery.filter(g => yearOf(g) === y)).map(g => {
             const n = photoList(g).length;
             const cover = g.cover || (photoList(g)[0] || {}).src || "";
             return `<a class="grow" href="#/gallery/${esc(g.id)}">
@@ -1249,7 +1252,7 @@ const ytId = u => {
 function albumOrder(){
   const yearOf = x => (x.date || "").slice(0,4) || (String(x.title).match(/(20\d{2})/) || [])[1] || "기타";
   const years = [...new Set(DATA.gallery.map(yearOf))].sort().reverse();
-  return years.flatMap(y => DATA.gallery.filter(x => yearOf(x) === y));
+  return years.flatMap(y => byDate(DATA.gallery.filter(x => yearOf(x) === y)));
 }
 
 function renderAlbum(g){
@@ -1369,7 +1372,7 @@ const SCHEMA = {
             ["period","표시할 기간 (2026.07.20 ~ 2026.07.23)","text"],["place","장소","text"],
             ["intro","앨범 소개 글 (사진 위에 표시, 비워도 됩니다)","textarea"],
             ["ratio","앨범 사진 비율","select"],["cols","한 줄에 보일 사진 수","select"],["lastrow","마지막 줄에 한 장만 남을 때","select"],
-            ["cover","대표 사진 (비우면 첫 사진 사용)","image"],
+            ["cover","대표 사진 (비우면 첫 사진 사용 · 갤러리 목록에는 4:3으로 보임)","image"],
             ["photos","사진 (여러 장 한 번에 선택 가능)","images"]],
     blank:() => ({id:uid(),title:"",date:"",period:"",place:"",intro:"",ratio:"4:3",cols:"4",lastrow:"left",cover:"",photos:""})}
 };
@@ -1527,7 +1530,7 @@ function renderPane(){
         <span class="upmsg" id="migMsg"></span>
       </div>`;
   }
-  const sch = SCHEMA[TAB], list = DATA[TAB];
+  const sch = SCHEMA[TAB], list = TAB === "gallery" ? byDate(DATA[TAB]) : DATA[TAB];
   return `<h2>${sch.label}</h2><p class="hint">항목을 추가하거나 기존 항목을 수정·삭제합니다.</p>
     <div class="itemlist">
       ${list.length ? list.map(it => `
@@ -1645,7 +1648,15 @@ document.addEventListener("click", e => {
     const k = arr[i].indexOf("||");
     const u = k < 0 ? arr[i] : arr[i].slice(0,k).trim();
     const cap = k < 0 ? "" : arr[i].slice(k+2);
-    openCrop(u, out => { arr[i] = cap ? `${out}||${cap}` : out; setLines(ta,arr); paintThumbs(fld); });
+    const rs = fld.closest("#editor") && fld.closest("#editor").querySelector('[data-f="ratio"]');
+    openCrop(u, (out, rk) => {
+      arr[i] = cap ? `${out}||${cap}` : out; setLines(ta,arr); paintThumbs(fld);
+      const msg = fld.querySelector(".upmsg");
+      if (rs && rs.value !== "auto" && rs.value !== rk){
+        rs.value = "auto";
+        if (msg){ msg.className = "upmsg ok"; msg.textContent = "자른 비율이 그대로 보이도록 ‘앨범 사진 비율’을 ‘원본 비율 그대로’로 바꿨습니다 — 저장을 누르세요"; }
+      } else if (msg){ msg.className = "upmsg ok"; msg.textContent = "잘라낸 사진이 준비됐습니다 — 저장을 누르세요"; }
+    }, rs ? rs.value : "4:3");
   }
 });
 
@@ -1663,13 +1674,14 @@ document.addEventListener("click", e => {
 });
 
 /* ---------- 사진 자르기 · 위치 조정 ---------- */
-function openCrop(src, done){
+function openCrop(src, done, init){
+  const start = RATIOS.some(([v]) => v === init) ? init : "4:3";
   const ov = document.createElement("div");
   ov.className = "cropwrap";
   ov.innerHTML = `<div class="cropbox">
     <h3>사진 자르기 · 보이는 위치 조정</h3>
     <div class="cropbar">${RATIOS.map(([v,l],i) =>
-      `<button type="button" class="rt${i===2?" on":""}" data-r="${v}">${l}</button>`).join("")}</div>
+      `<button type="button" class="rt${v===start?" on":""}" data-r="${v}">${l}</button>`).join("")}</div>
     <div class="cropframe" id="cFrame"><img id="cImg" alt=""></div>
     <div class="cropbar" style="gap:12px">
       <span style="font-size:12.5px;color:var(--muted)">확대</span>
@@ -1686,7 +1698,7 @@ function openCrop(src, done){
 
   const frame = ov.querySelector("#cFrame"), img = ov.querySelector("#cImg"),
         zoom = ov.querySelector("#cZoom");
-  let ratio = 4/3, FW = 0, FH = 0, base = 1, z = 1, ox = 0, oy = 0, iw = 0, ih = 0;
+  let ratio = ratioNum(start), rKey = start, FW = 0, FH = 0, base = 1, z = 1, ox = 0, oy = 0, iw = 0, ih = 0;
 
   const draw = () => {
     const s = base * z;
@@ -1733,7 +1745,7 @@ function openCrop(src, done){
   ov.querySelectorAll(".rt").forEach(btn => btn.onclick = () => {
     ov.querySelectorAll(".rt").forEach(x => x.classList.remove("on"));
     btn.classList.add("on");
-    ratio = ratioNum(btn.dataset.r);
+    ratio = ratioNum(btn.dataset.r); rKey = btn.dataset.r;
     fit(true);
   });
 
@@ -1774,7 +1786,7 @@ function openCrop(src, done){
       }
     }
     close();
-    done(out);
+    done(out, rKey);
   };
 }
 
