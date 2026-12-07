@@ -555,6 +555,7 @@ body.intro .hero .eyebrow,body.intro .hero h1,body.intro .hero p{transform-origi
   body.intro .hero-bg img.photo{animation-duration:2.2s}
   body.intro .hero h1{animation-duration:1.2s}
 }
+#view:empty + .foot{visibility:hidden}
 </style>
 </head>
 <body>
@@ -2072,7 +2073,7 @@ document.addEventListener("click", async e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("#modal").classList.remove("on"); });
 $("#modal").addEventListener("click", e => { if (e.target.id === "modal") $("#modal").classList.remove("on"); });
 window.addEventListener("scroll", onScroll, {passive:true});
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => { if (DATA) route(); });   // 첫 화면을 그리기 전 메뉴 클릭 대비
 
 function applyChrome(){
   $("#fName").textContent = DATA.settings.heroTitle;
@@ -2087,15 +2088,28 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 window.scrollTo(0, 0);
 
 (async function init(){
-  /* 먼저 파일에 담긴 내용으로 즉시 그립니다 (흰 화면·끊김 방지) */
+  /* 저장소(Supabase) 내용을 먼저 받아 한 번만 그립니다.
+     기본 내용으로 먼저 그렸다가 다시 그리면 화면이 두 번 로드되는 것처럼 보이기 때문입니다.
+     응답이 3초 넘게 늦을 때만 기본 내용으로 먼저 보여 줍니다. */
+  const TIMEOUT = Symbol("timeout");
+  const loading = Store.load().catch(() => null);
+  const first = await Promise.race([loading, new Promise(r => setTimeout(() => r(TIMEOUT), 3000))]);
+
+  if (first !== TIMEOUT){
+    DATA = merge(DEFAULTS, first || null);
+    applyChrome();
+    route();
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  /* 응답이 늦은 경우: 기본 내용으로 먼저 그리고, 도착하면 달라진 경우에만 다시 그립니다 */
   DATA = merge(DEFAULTS, null);
   applyChrome();
   route();
   window.scrollTo(0, 0);
-
-  /* 저장소 내용이 도착하면 달라진 경우에만 다시 그립니다 */
   try{
-    const saved = await Store.load();
+    const saved = await loading;
     if (!saved) return;
     const next = merge(DEFAULTS, saved);
     if (JSON.stringify(next) === JSON.stringify(DATA)) return;
